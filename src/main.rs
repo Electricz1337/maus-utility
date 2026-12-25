@@ -93,6 +93,7 @@ fn argb(rgb: u32) -> u32 {
 
 const ID_A_M1: i32 = 101;
 const ID_A_M2: i32 = 102;
+const ID_A_KEY: i32 = 111;
 const ID_A_INT: i32 = 103;
 const ID_A_INT_U: i32 = 104;
 const ID_A_JIT: i32 = 105;
@@ -222,8 +223,9 @@ const fn b(id: i32, kind: Kind, x: i32, y: i32, w: i32, seq: bool) -> Btn {
 
 const BTNS: &[Btn] = &[
     // Autoclicker
-    b(ID_A_M1, Kind::Segment, 132, 108, 120, false),
-    b(ID_A_M2, Kind::Segment, 260, 108, 120, false),
+    b(ID_A_M1, Kind::Segment, 132, 108, 76, false),
+    b(ID_A_M2, Kind::Segment, 214, 108, 76, false),
+    b(ID_A_KEY, Kind::Segment, 296, 108, 84, false),
     b(ID_A_INT_U, Kind::Dropdown, 260, 184, 120, false),
     b(ID_A_JIT_U, Kind::Dropdown, 260, 222, 120, false),
     b(ID_A_HK, Kind::Hotkey, 132, 260, 120, false),
@@ -386,7 +388,7 @@ const fn l(x: i32, y: i32, w: i32, text: &'static str, style: u8, seq: bool) -> 
 }
 
 const LABELS: &[Label] = &[
-    l(32, 108, 96, "Maustaste", 0, false),
+    l(32, 108, 96, "Taste", 0, false),
     l(32, 146, 96, "Position", 0, false),
     l(32, 184, 96, "Intervall", 0, false),
     l(32, 222, 96, "Zufall-Offset", 0, false),
@@ -502,7 +504,11 @@ const HK_BUTTONS: [i32; 4] = [ID_A_HK, ID_H_HK, ID_T_HK, ID_S_HK];
 // Autoclicker
 static AUTO_RUN: AtomicBool = AtomicBool::new(false);
 static AUTO_GEN: AtomicU32 = AtomicU32::new(0);
+/// 0 = Mouse 1, 1 = Mouse 2, OTHER | vk = andere Taste (siehe `click`)
 static AUTO_BTN: AtomicU32 = AtomicU32::new(0);
+/// Zuletzt aufgenommene andere Taste (virtueller Tastencode), 0 = noch keine
+static AUTO_KEY: AtomicU32 = AtomicU32::new(0);
+const OTHER: u32 = 0x100;
 static AUTO_INTERVAL: AtomicU64 = AtomicU64::new(100);
 static AUTO_JITTER: AtomicU64 = AtomicU64::new(0);
 static AUTO_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -731,8 +737,52 @@ fn send_mouse(flags: &[u32]) {
     unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
 }
 
+/// Klick bzw. Tastendruck: 0/1 = Mouse 1/2, OTHER | vk = Mouse 3–5 (vk 4–6) oder Tastaturtaste.
 fn click(b: u32) {
-    send_mouse(&[down_flag(b), up_flag(b)]);
+    if b < OTHER {
+        return send_mouse(&[down_flag(b), up_flag(b)]);
+    }
+    let vk = b & 0xFF;
+    match vk {
+        0x04 => send_mouse(&[MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP]),
+        0x05 | 0x06 => {
+            let x = |f: u32| INPUT {
+                kind: 0,
+                mi: MOUSEINPUT { dx: 0, dy: 0, mouseData: vk - 4, dwFlags: f, time: 0, dwExtraInfo: MAGIC },
+            };
+            let inputs = [x(MOUSEEVENTF_XDOWN), x(MOUSEEVENTF_XUP)];
+            unsafe { SendInput(2, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+        }
+        _ => {
+            send_key(vk, false);
+            // kurz halten, sonst verpassen manche Programme den Druck
+            std::thread::sleep(Duration::from_millis(10));
+            send_key(vk, true);
+        }
+    }
+}
+
+fn send_key(vk: u32, up: bool) {
+    let scan = unsafe { MapVirtualKeyW(vk, 0) } as u16;
+    let ext = matches!(vk, 0x21..=0x2E | 0x5B | 0x5C | 0x6F | 0x90 | 0xA3 | 0xA5);
+    let flags = if up { KEYEVENTF_KEYUP } else { 0 } | if ext { KEYEVENTF_EXTENDEDKEY } else { 0 };
+    let input = KINPUT {
+        kind: 1,
+        ki: KEYBDINPUT { wVk: vk as u16, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: MAGIC },
+        _pad: 0,
+    };
+    unsafe { SendInput(1, &input as *const KINPUT as *const INPUT, std::mem::size_of::<INPUT>() as i32) };
+}
+
+/// Anzeigename einer anderen Taste
+fn other_name(vk: u32) -> String {
+    match vk {
+        0 => "Andere …".into(),
+        0x04 => "Mouse 3".into(),
+        0x05 => "Mouse 4".into(),
+        0x06 => "Mouse 5".into(),
+        _ => key_name(vk, 0),
+    }
 }
 
 fn click_at(x: i32, y: i32, b: u32, restore: bool) {
@@ -1536,6 +1586,20 @@ fn end_capture() {
 /// Wird aus der Nachrichtenschleife aufgerufen, solange eine Hotkey-Aufnahme laeuft.
 fn capture_key(vk: u32) {
     let id = CAPTURE.load(SeqCst);
+    if id == ID_A_KEY {
+        match vk {
+            0x10 | 0x11 | 0x12 | 0xA0..=0xA5 | 0x5B | 0x5C => return, // nur Modifier
+            0x1B => {}                                                 // Esc: abbrechen
+            _ if HOTKEYS.lock().unwrap().iter().any(|&(h, m)| h == vk && m == 0) => {
+                msg_box("Diese Taste ist schon ein Hotkey. Der Autoclicker würde sich damit selbst schalten.");
+            }
+            _ => {
+                AUTO_KEY.store(vk, SeqCst);
+                AUTO_BTN.store(OTHER | vk, SeqCst);
+            }
+        }
+        return end_capture();
+    }
     let Some(idx) = HK_BUTTONS.iter().position(|&b| b == id) else {
         return;
     };
@@ -1558,6 +1622,8 @@ fn capture_key(vk: u32) {
             }
             if mods == MOD_CONTROL && vk == 0x43 {
                 msg_box("Strg+C ist für das Merken der Cursor-Werte reserviert.");
+            } else if mods == 0 && AUTO_BTN.load(SeqCst) == OTHER | vk {
+                msg_box("Diese Taste drückt der Autoclicker. Als Hotkey würde er sich damit selbst schalten.");
             } else {
                 HOTKEYS.lock().unwrap()[idx] = (vk, mods);
             }
@@ -1569,7 +1635,8 @@ fn capture_key(vk: u32) {
 unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == 0 && (wp as u32 == WM_KEYDOWN || wp as u32 == WM_SYSKEYDOWN) && INFO_ON.load(SeqCst) {
         let k = &*(lp as *const KBDLLHOOKSTRUCT);
-        if k.vkCode == 0x43 && GetAsyncKeyState(0x11) < 0 {
+        let injected = k.flags & LLKHF_INJECTED != 0;
+        if !injected && k.vkCode == 0x43 && GetAsyncKeyState(0x11) < 0 {
             PostMessageW(main_hwnd(), WM_GRAB, 0, 0);
         }
     }
@@ -2102,6 +2169,8 @@ fn btn_def(id: i32) -> Option<&'static Btn> {
 fn btn_label(id: i32) -> String {
     let running = |b: bool, on: &str, off: &str| if b { on.to_string() } else { off.to_string() };
     match id {
+        ID_A_KEY if CAPTURE.load(SeqCst) == id => "Drücken …".into(),
+        ID_A_KEY => other_name(AUTO_KEY.load(SeqCst)),
         ID_A_M1 | ID_H_M1 | ID_T_M1 | ID_M_M1 => "Mouse 1".into(),
         ID_A_M2 | ID_H_M2 | ID_T_M2 | ID_M_M2 => "Mouse 2".into(),
         ID_M_TYPE => KIND_NAMES[M_KIND.load(SeqCst) as usize].into(),
@@ -2148,6 +2217,7 @@ fn btn_active(id: i32) -> bool {
     match id {
         ID_A_M1 => AUTO_BTN.load(SeqCst) == 0,
         ID_A_M2 => AUTO_BTN.load(SeqCst) == 1,
+        ID_A_KEY => AUTO_BTN.load(SeqCst) >= OTHER || CAPTURE.load(SeqCst) == id,
         ID_H_M1 => HOLD_SEL.load(SeqCst) == 0,
         ID_H_M2 => HOLD_SEL.load(SeqCst) == 1,
         ID_T_M1 => TRIG_BTN.load(SeqCst) == 0,
@@ -2761,7 +2831,7 @@ fn on_timer(hwnd: HWND) {
 
 fn on_command(hwnd: HWND, id: i32, code: u32) {
     let clicked = code == BN_CLICKED || code == BN_DBLCLK;
-    if clicked && CAPTURE.load(SeqCst) != 0 && !HK_BUTTONS.contains(&id) {
+    if clicked && CAPTURE.load(SeqCst) != 0 && !HK_BUTTONS.contains(&id) && id != ID_A_KEY {
         end_capture();
     }
     match id {
@@ -2771,6 +2841,15 @@ fn on_command(hwnd: HWND, id: i32, code: u32) {
         ID_S_GO if clicked => toggle_seq(),
 
         ID_A_M1 | ID_A_M2 if clicked => AUTO_BTN.store((id == ID_A_M2) as u32, SeqCst),
+        // erster Klick waehlt die gespeicherte Taste, Klick auf die aktive nimmt eine neue auf
+        ID_A_KEY if clicked => {
+            let key = AUTO_KEY.load(SeqCst);
+            if key == 0 || AUTO_BTN.load(SeqCst) >= OTHER || CAPTURE.load(SeqCst) == id {
+                start_capture(id);
+            } else {
+                AUTO_BTN.store(OTHER | key, SeqCst);
+            }
+        }
         ID_H_M1 | ID_H_M2 if clicked => HOLD_SEL.store((id == ID_H_M2) as u32, SeqCst),
         ID_T_M1 | ID_T_M2 if clicked => TRIG_BTN.store((id == ID_T_M2) as u32, SeqCst),
 
@@ -3096,6 +3175,14 @@ fn main() {
                         continue;
                     }
                     WM_KEYUP | WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR => continue,
+                    WM_MBUTTONDOWN if cap == ID_A_KEY => {
+                        capture_key(0x04);
+                        continue;
+                    }
+                    WM_XBUTTONDOWN if cap == ID_A_KEY => {
+                        capture_key(if (msg.wParam >> 16) & 0xFFFF == 1 { 0x05 } else { 0x06 });
+                        continue;
+                    }
                     WM_LBUTTONDOWN if msg.hwnd != item(cap) => end_capture(),
                     _ => {}
                 }

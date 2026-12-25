@@ -555,3 +555,33 @@ pub const WM_CTLCOLORSTATIC: u32 = 0x0138;
 extern "system" {
     pub fn EnableWindow(h: HWND, enable: i32) -> i32;
 }
+
+// ───── Tastatur-Eingaben, weitere Maustasten ─────
+
+#[repr(C)]
+pub struct KEYBDINPUT {
+    pub wVk: u16,
+    pub wScan: u16,
+    pub dwFlags: u32,
+    pub time: u32,
+    pub dwExtraInfo: usize,
+}
+
+/// INPUT mit Tastatur-Teil; gleich gross wie INPUT (die Union ist so gross wie MOUSEINPUT).
+#[repr(C)]
+pub struct KINPUT {
+    pub kind: u32,
+    pub ki: KEYBDINPUT,
+    pub _pad: u64,
+}
+const _: () = assert!(std::mem::size_of::<KINPUT>() == std::mem::size_of::<INPUT>());
+
+pub const KEYEVENTF_EXTENDEDKEY: u32 = 0x1;
+pub const KEYEVENTF_KEYUP: u32 = 0x2;
+pub const MOUSEEVENTF_MIDDLEDOWN: u32 = 0x20;
+pub const MOUSEEVENTF_MIDDLEUP: u32 = 0x40;
+pub const MOUSEEVENTF_XDOWN: u32 = 0x80;
+pub const MOUSEEVENTF_XUP: u32 = 0x100;
+pub const WM_MBUTTONDOWN: u32 = 0x0207;
+pub const WM_XBUTTONDOWN: u32 = 0x020B;
+pub const LLKHF_INJECTED: u32 = 0x10;

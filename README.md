@@ -14,13 +14,14 @@ Die fertige Datei liegt danach unter `target\release\maus-utility.exe`.
 
 | Bereich | Was es macht | Standard-Hotkey |
 |---|---|---|
-| Autoclicker | Klickt mit Mouse 1 oder 2 im eingestellten Intervall, mit optionalem Zufall-Offset | F6 |
+| Autoclicker | Klickt mit Mouse 1, 2 oder einer anderen Taste im eingestellten Intervall, mit optionalem Zufall-Offset | F6 |
 | Dauerklick | Hält Mouse 1 oder 2 gedrückt, bis du erneut drückst oder die eingestellte Zeit abläuft | F7 |
 | Farb-Trigger | Prüft ein Pixel und klickt, sobald dort die Zielfarbe erscheint | F9 |
 | Makro | Eigene Abläufe aus Klicks, Wartezeiten, Farbprüfungen und Sprüngen, optional geloopt | F8 |
 | Cursor-Info | Zeigt X/Y, RGB und Hex unter dem Cursor; Strg+C merkt den Wert | – |
 
 - **Maustaste:** Mouse 1 und Mouse 2 sind eigene Buttons. Der aktive Button ist orange hinterlegt.
+- **Andere Taste (Autoclicker):** Der dritte Button „Andere …“ nimmt eine beliebige Taste auf: anklicken, dann die Tastaturtaste drücken oder Mouse 3 (Mausrad-Klick), Mouse 4 oder Mouse 5 klicken. Esc bricht ab. Ist die Taste gewählt, zeigt der Button ihren Namen; ein Klick auf den aktiven Button nimmt eine neue Taste auf. Tasten, die schon Hotkey sind, werden abgelehnt.
 - **Einheiten:** Für Intervall, Zufall-Offset, Cooldown, Prüfintervall, Loslassen nach und die Zeiten im Makro wählst du per Dropdown zwischen Millisekunden, Sekunden, Minuten und Stunden. Kommazahlen wie `1,5` gehen auch.
 - **Zufall-Offset:** Bei 100 ms Intervall und 20 ms Offset liegt jede Pause zufällig zwischen 80 und 120 ms.
 - **Farb-Trigger:**
